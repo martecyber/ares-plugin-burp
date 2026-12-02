@@ -249,4 +249,25 @@ class BurpXMLParserTest {
         assertNull(result.getDetections().get(0).getAssetIdentifier());
         assertEquals("http://example.com/y", result.getDetections().get(1).getAssetIdentifier());
     }
+
+    @org.junit.jupiter.api.Test
+    void everyBase64ExchangeBecomesADecodedSample() throws Exception {
+        java.util.function.Function<String, String> b64 = v -> java.util.Base64.getEncoder()
+            .encodeToString(v.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        StringBuilder xml = new StringBuilder("<?xml version=\"1.0\"?><issues burpVersion=\"2026.1\"><issue><name>XSS</name>"
+            + "<host ip=\"10.0.0.1\">http://a.test</host><path><![CDATA[/x]]></path><severity>High</severity>");
+        for (String n : new String[] {"1", "2"}) {
+            xml.append("<requestresponse><request method=\"GET\" base64=\"true\"><![CDATA[").append(b64.apply("GET /" + n))
+                .append("]]></request><response base64=\"true\"><![CDATA[").append(b64.apply("200 " + n))
+                .append("]]></response><responseRedirected>false</responseRedirected></requestresponse>");
+        }
+        xml.append("</issue></issues>");
+
+        var d = new BurpXMLParser().parse(xml.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))
+            .getDetections().get(0);
+
+        org.junit.jupiter.api.Assertions.assertEquals("GET /1", d.getRequestContent());
+        org.junit.jupiter.api.Assertions.assertEquals("200 1", d.getResponseContent());
+        org.junit.jupiter.api.Assertions.assertEquals("GET /2", d.getAdditionalExchanges().get(0).request());
+    }
 }

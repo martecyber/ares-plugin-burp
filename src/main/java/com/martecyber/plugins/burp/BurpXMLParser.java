@@ -1,5 +1,6 @@
 package com.martecyber.plugins.burp;
 
+import com.martecyber.ares.imports.parsers.XmlRawCapture;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.martecyber.ares.imports.ImportParser;
 import com.martecyber.ares.imports.ParseResult;
@@ -44,6 +45,8 @@ public class BurpXMLParser implements ImportParser {
 
         Set<String> seenAssets = new HashSet<>();
         Map<String, String> current = null;
+        XmlRawCapture capture = null;
+        List<Map<String, String>> exchanges = new ArrayList<>();
         String currentField = null;
         StringBuilder currentText = new StringBuilder();
         // Only meaningful for the <request>/<response> tags — Burp marks each one with its own
@@ -54,10 +57,14 @@ public class BurpXMLParser implements ImportParser {
 
         while (r.hasNext()) {
             int ev = r.next();
+            if (capture != null) capture.accept(r, ev);
             if (ev == XMLStreamConstants.START_ELEMENT) {
                 String tag = r.getLocalName();
                 if ("issue".equals(tag)) {
                     current = new LinkedHashMap<>();
+                    // request/response are stored as the detection's HTTP sample instead.
+                    capture = new XmlRawCapture(r, "request", "response");
+                    exchanges = new ArrayList<>();
                     currentField = null;
                 } else if (current != null) {
                     currentField = tag;
@@ -71,7 +78,8 @@ public class BurpXMLParser implements ImportParser {
             } else if (ev == XMLStreamConstants.END_ELEMENT) {
                 String tag = r.getLocalName();
                 if ("issue".equals(tag) && current != null) {
-                    processIssue(current, result, seenAssets);
+                    processIssue(current, capture.value(), exchanges, result, seenAssets);
+                    capture = null;
                     current = null;
                     currentField = null;
                 } else if (currentField != null && currentField.equals(tag) && current != null) {
@@ -79,12 +87,9 @@ public class BurpXMLParser implements ImportParser {
                     if (("request".equals(tag) || "response".equals(tag)) && currentBase64) {
                         text = decodeBase64(text);
                     }
-                    // Burp emits one <requestresponse> block per issue in the common case, but
-                    // can attach several (one per proof-of-concept request) — the flat tag-keyed
-                    // map only keeps the last one seen per issue, which is an acceptable
-                    // simplification (DetectionHttpSample still lets an operator attach more
-                    // samples manually afterwards).
                     current.put(currentField, text);
+                    if ("request".equals(tag)) exchanges.add(new LinkedHashMap<>(Map.of("request", text)));
+                    else if ("response".equals(tag) && !exchanges.isEmpty()) exchanges.get(exchanges.size() - 1).put("response", text);
                     currentField = null;
                     currentText.setLength(0);
                 }
@@ -94,7 +99,8 @@ public class BurpXMLParser implements ImportParser {
         return result;
     }
 
-    private void processIssue(Map<String, String> issue, ParseResult result, Set<String> seenAssets) {
+    private void processIssue(Map<String, String> issue, Object element, List<Map<String, String>> exchanges,
+                              ParseResult result, Set<String> seenAssets) {
         String host = issue.getOrDefault("host", "");
         String path = issue.getOrDefault("path", "");
         String name = issue.getOrDefault("name", "Unknown vulnerability");
@@ -116,17 +122,17 @@ public class BurpXMLParser implements ImportParser {
         if (!remediationBackground.isBlank()) desc.append("Remediation: ").append(remediationBackground).append("\n");
         if (!remediationDetail.isBlank()) desc.append(remediationDetail);
 
-        // Every field the <issue> element carried (confidence, vulnerabilityClassifications,
-        // references, ...), not the handful this parser's own title/description logic reads —
-        // issue is already a generic tag→text capture (see the walker above), so dumping it as-is
-        // is both complete and the simplest fix. request/response are excluded: they already get
-        // their own DetectionHttpSample storage below, so keeping them out of raw_data avoids
-        // silently duplicating a full HTTP transcript into the JSON viewer.
+        // The whole <issue> element, attributes (host ip) and nested blocks included.
         String raw;
         try {
-            Map<String, Object> rawMap = new LinkedHashMap<>(issue);
-            rawMap.keySet().removeAll(List.of("request", "response"));
-            raw = MAPPER.writeValueAsString(rawMap);
+            Object full = element;
+            // With several exchanges, raw data lists them all too (the element above omits them).
+            if (exchanges.size() > 1 && element instanceof Map<?, ?> fields) {
+                Map<Object, Object> copy = new LinkedHashMap<>(fields);
+                copy.put("exchanges", exchanges);
+                full = copy;
+            }
+            raw = MAPPER.writeValueAsString(full);
         } catch (Exception e) { raw = "{}"; }
 
         String templateId = "burp-" + name.toLowerCase().replaceAll("[^a-z0-9]+", "-");
@@ -137,11 +143,15 @@ public class BurpXMLParser implements ImportParser {
         // Null when the same as detectedAt (e.g. root-path issue) — ImportService then falls back
         // to the detection's own asset, matching every other importer's default behavior.
         if (webAppId != null && !webAppId.equals(endpointId)) pd.setAffectsIdentifier(webAppId);
-        String request = issue.get("request");
-        String response = issue.get("response");
-        if ((request != null && !request.isBlank()) || (response != null && !response.isBlank())) {
-            pd.setRequestContent(request);
-            pd.setResponseContent(response);
+        // One HTTP sample per request/response pair Burp attached to the issue, in its order.
+        for (int i = 0; i < exchanges.size(); i++) {
+            Map<String, String> exchange = exchanges.get(i);
+            if (i == 0) {
+                pd.setRequestContent(exchange.get("request"));
+                pd.setResponseContent(exchange.get("response"));
+            } else {
+                pd.addHttpExchange(exchange.get("request"), exchange.get("response"));
+            }
         }
         result.addDetection(pd);
     }

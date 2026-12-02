@@ -4,7 +4,7 @@
   "displayName": "Burp Suite",
   "vendor": "Mart\u00edn Romera",
   "license": "Proprietary",
-  "description": "Import-only: parses Burp Suite's XML issue export into WEB_APPLICATION/WEB_ENDPOINT assets and detections.",
+  "description": "Import-only: parses Burp Suite's XML issue export into WEB_APPLICATION/WEB_ENDPOINT assets and detections. Requires ares-core 1.0.0-beta19 or later.",
   "sdkVersion": "1",
   "icon": "/img/sources/burp.svg"
 }
