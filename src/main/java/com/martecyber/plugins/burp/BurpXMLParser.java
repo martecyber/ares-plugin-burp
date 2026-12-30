@@ -136,9 +136,7 @@ public class BurpXMLParser implements ImportParser {
         } catch (Exception e) { raw = "{}"; }
 
         String templateId = "burp-" + name.toLowerCase().replaceAll("[^a-z0-9]+", "-");
-        String fullTitle = name + (path != null && !path.isBlank() && !"/".equals(path) ? " [" + path + "]" : "");
-
-        ParsedDetection pd = new ParsedDetection(fullTitle, severity, desc.toString().trim(), endpointId, templateId, raw);
+        ParsedDetection pd = new ParsedDetection(name, severity, desc.toString().trim(), endpointId, templateId, raw);
         // detected_at is the endpoint (assetIdentifier above); affects the parent web application.
         // Null when the same as detectedAt (e.g. root-path issue) — ImportService then falls back
         // to the detection's own asset, matching every other importer's default behavior.

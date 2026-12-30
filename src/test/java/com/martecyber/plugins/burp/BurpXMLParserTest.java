@@ -77,7 +77,7 @@ class BurpXMLParserTest {
         ParsedDetection d = result.getDetections().get(0);
         assertEquals("http://example.com/login", d.getAssetIdentifier());
         assertEquals("http://example.com", d.getAffectsIdentifier());
-        assertEquals("SQL injection [/login]", d.getTitle());
+        assertEquals("SQL injection", d.getTitle());
     }
 
     @Test
